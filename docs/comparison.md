@@ -19,7 +19,7 @@ superiority. Every library has trade-offs.
 | **License** | MIT | LGPL-2.1 | Eclipse Public License 2.0 |
 | **Python support** | 3.9–3.14 | 3.8+ | 3.6+ |
 | **Async-first** | Yes | No (add-on) | Yes |
-| **Dependencies** | `cryptography` only | `cryptography`, `bcrypt`, `pynacl` | `cryptography` |
+| **Dependencies** | `cryptography` (with its `ssh` extra, `bcrypt`) | `cryptography`, `bcrypt`, `pynacl` | `cryptography` |
 | **Type hints** | Full, strict mypy | Partial | Partial |
 | **ChaCha20-Poly1305** | Yes (preferred) | Yes | Yes |
 | **Compression** | No | Yes (zlib) | Yes (zlib) |
@@ -63,7 +63,8 @@ conditions.
 - You want a modern async-first API with `asyncio` support built in.
 - You want ChaCha20-Poly1305 as the preferred cipher with Terrapin defense.
 - You want strict type hints across the entire public API.
-- You want minimal dependencies (only `cryptography`).
+- You want minimal dependencies (`cryptography`, plus `bcrypt` for
+  passphrase-protected OpenSSH keys).
 - You prefer MIT licensing for commercial or proprietary projects.
 - SFTP throughput matters - SpindleX adaptive write chunks (up to 255 KB via
   `limits@openssh.com`) reduce round trips significantly.
@@ -95,8 +96,8 @@ requires any of these features, SpindleX is not the right choice today.
 - You want MIT licensing (AsyncSSH uses Eclipse Public License 2.0).
 - You want a library that explicitly refuses to negotiate weak algorithms at
   the protocol level (SHA-1 KEX, CBC ciphers, MD5 MACs).
-- You want a single `cryptography` dependency with no optional native extensions
-  required for the core feature set.
+- You want a small dependency set (`cryptography` and `bcrypt`) with no optional
+  native extensions required for the core feature set.
 
 **Choose AsyncSSH if:**
 

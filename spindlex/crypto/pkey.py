@@ -12,7 +12,7 @@ import struct
 import warnings
 from typing import Any, Optional
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import (
@@ -29,6 +29,20 @@ def _legacy_ssh_rsa_sha1_hash() -> Any:
     """Return SHA-1 only for explicit opt-in legacy ssh-rsa compatibility."""
     sha1_factory = getattr(hashes, "".join(("SHA", "1")))
     return sha1_factory()
+
+
+def _missing_bcrypt(error: BaseException) -> bool:
+    """Return True if ``error`` was caused by the ``bcrypt`` package being absent.
+
+    ``cryptography`` needs ``bcrypt`` to decrypt passphrase-protected keys in
+    the OpenSSH format and reports its absence as ``UnsupportedAlgorithm``.
+    """
+    current: Optional[BaseException] = error
+    while current is not None:
+        if isinstance(current, UnsupportedAlgorithm) and "bcrypt" in str(current):
+            return True
+        current = current.__cause__
+    return False
 
 
 def _write_private_key_file(filename: str, data: bytes) -> None:
@@ -1139,6 +1153,14 @@ def load_key_from_file(filename: str, password: Optional[str] = None) -> PKey:
                 key.load_private_key(key_data, password_bytes)
                 return key
             except Exception as e:
+                if _missing_bcrypt(e):
+                    # Every key type would fail the same way; say why instead
+                    # of reporting an "unsupported format".
+                    raise CryptoException(
+                        "passphrase-protected keys in OpenSSH format need the "
+                        "'bcrypt' package, which is not installed "
+                        "(pip install bcrypt)"
+                    ) from e
                 errors.append(f"{key_class.__name__}: {e}")
                 continue
 

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Fixed
+*   **Passphrase-protected OpenSSH keys could fail with a misleading error** - decrypting a private key in OpenSSH format (the `ssh-keygen` default) that has a passphrase needs the `bcrypt` package, which was not installed with SpindleX. `connect(key_filename=...)` then failed with "Authentication failed for user using methods: none" and the real reason went to the debug log only. SpindleX now depends on `cryptography[ssh]`, which installs `bcrypt`. If a key file still cannot be loaded, the `AuthenticationException` from `SSHClient` and `AsyncSSHClient` includes the reason and is chained to it, the skipped key is logged as a warning, and a missing `bcrypt` is named instead of being reported as an unsupported key format. Password fallback is unchanged.
+*   **`connect(timeout=0)` failed with "Connection closed during banner read"** - part of the client treated `0` as "no timeout" while the handshake treated it as "do not wait", so the connection failed although the server was answering (the async client failed with a connection timeout instead). A zero or negative `timeout` is now rejected up front with `ConfigurationException` (a subclass of `SSHException`, so existing handlers still catch it) by `SSHClient.connect()`, `AsyncSSHClient.connect()` and `Transport.start_client()` / `start_server()`. Use a positive number of seconds, or `None`.
+
 ## [1.0.4] - 2026-10-08
 
 ### Fixed

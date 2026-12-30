@@ -18,7 +18,7 @@ import pytest
 from spindlex.client.async_ssh_client import AsyncSSHClient
 from spindlex.client.ssh_client import SSHClient
 from spindlex.crypto.pkey import Ed25519Key, RSAKey
-from spindlex.exceptions import AuthenticationException
+from spindlex.exceptions import AuthenticationException, ConfigurationException
 from spindlex.hostkeys.policy import AutoAddPolicy
 from spindlex.hostkeys.storage import HostKeyStorage
 from spindlex.protocol.constants import AUTH_FAILED, AUTH_PARTIAL, AUTH_SUCCESSFUL
@@ -181,6 +181,107 @@ def test_publickey_auth_against_spindlex_server(server, tmp_path):
         assert stdout.read() == b"ran:whoami\n"
     finally:
         client.close()
+
+
+def _encrypted_client_key(tmp_path) -> str:
+    """CLIENT_KEY saved as an OpenSSH-format key with a passphrase."""
+    pytest.importorskip("bcrypt")
+    path = tmp_path / "id_ed25519"
+    CLIENT_KEY.save_to_file(str(path), password="key-pass")
+    return str(path)
+
+
+def _without_bcrypt(monkeypatch) -> None:
+    """Make cryptography behave as if the bcrypt package were not installed."""
+    from cryptography.exceptions import UnsupportedAlgorithm
+    from cryptography.hazmat.primitives.serialization import ssh as crypto_ssh
+
+    def missing(*args, **kwargs):
+        raise UnsupportedAlgorithm("Need bcrypt module")
+
+    monkeypatch.setattr(crypto_ssh, "_bcrypt_kdf", missing)
+
+
+def test_encrypted_openssh_key_file_auth(server, tmp_path):
+    _, port, _ = server
+    key_path = _encrypted_client_key(tmp_path)
+    client = _client(
+        tmp_path, port, password=None, key_filename=key_path, key_password="key-pass"
+    )
+    try:
+        _, stdout, _ = client.exec_command("whoami")
+        assert stdout.read() == b"ran:whoami\n"
+    finally:
+        client.close()
+
+
+def test_key_file_needing_missing_bcrypt_is_reported(server, tmp_path, monkeypatch):
+    _, port, _ = server
+    key_path = _encrypted_client_key(tmp_path)
+    _without_bcrypt(monkeypatch)
+
+    with pytest.raises(AuthenticationException) as excinfo:
+        _client(
+            tmp_path,
+            port,
+            password=None,
+            key_filename=key_path,
+            key_password="key-pass",
+        )
+
+    message = str(excinfo.value)
+    assert f"could not load private key {key_path}" in message
+    assert "'bcrypt' package" in message
+
+
+async def test_async_encrypted_openssh_key_file_auth(server, tmp_path):
+    _, port, _ = server
+    key_path = _encrypted_client_key(tmp_path)
+    client = AsyncSSHClient()
+    client.set_host_key_storage(HostKeyStorage(str(tmp_path / "known_hosts")))
+    client.set_missing_host_key_policy(AutoAddPolicy(accept_risk=True))
+    await client.connect(
+        "127.0.0.1",
+        port,
+        username="user",
+        key_filename=key_path,
+        key_password="key-pass",
+    )
+    try:
+        assert client.connected
+    finally:
+        await client.close()
+
+
+async def test_async_key_file_needing_missing_bcrypt_is_reported(
+    server, tmp_path, monkeypatch
+):
+    _, port, _ = server
+    key_path = _encrypted_client_key(tmp_path)
+    _without_bcrypt(monkeypatch)
+    client = AsyncSSHClient()
+    client.set_host_key_storage(HostKeyStorage(str(tmp_path / "known_hosts")))
+    client.set_missing_host_key_policy(AutoAddPolicy(accept_risk=True))
+
+    with pytest.raises(AuthenticationException, match=r"'bcrypt' package"):
+        await client.connect(
+            "127.0.0.1",
+            port,
+            username="user",
+            key_filename=key_path,
+            key_password="key-pass",
+        )
+    assert not client.connected
+
+
+def test_zero_timeout_is_rejected_with_a_clear_error(server, tmp_path):
+    # It used to fail with "Connection closed during banner read" although
+    # the server was up and answering.
+    _, port, _ = server
+    with pytest.raises(ConfigurationException, match="positive number"):
+        _client(tmp_path, port, timeout=0)
+    # A positive timeout against the same server works.
+    _client(tmp_path, port, timeout=5).close()
 
 
 def test_client_initiated_rekey_against_spindlex_server(server, tmp_path):

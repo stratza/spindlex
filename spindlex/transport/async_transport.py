@@ -56,7 +56,7 @@ from ..protocol.messages import (
     UserAuthRequestMessage,
 )
 from ..protocol.utils import write_string
-from .transport import Transport
+from .transport import Transport, _validate_timeout
 
 # Only drain the asyncio write buffer when it exceeds this threshold.
 # This avoids a per-packet event-loop yield while still providing backpressure.
@@ -107,6 +107,7 @@ class AsyncTransport(Transport):
             self._writer = writer
 
     async def start_client(self, timeout: float | None = None) -> None:  # type: ignore[override]
+        _validate_timeout(timeout)
         self._loop = asyncio.get_running_loop()
         if timeout is not None:
             self._connect_timeout = timeout

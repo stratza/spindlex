@@ -51,6 +51,8 @@ The SSH client is the primary interface for connecting to SSH servers and execut
     ```
 
     `timeout` bounds connecting, the SSH handshake and authentication. It
+    must be a positive number of seconds (or `None`); `0` or a negative value
+    raises `ConfigurationException`. It
     does not limit later reads: a command may stay silent for longer. To bound
     channel I/O, use `channel.settimeout()`; a read that times out raises
     instead of returning partial output.

@@ -35,6 +35,11 @@ private_key = PKey.from_private_key_file(
 )
 ```
 
+Passphrase-protected keys in OpenSSH format (the `ssh-keygen` default) are
+decrypted with the `bcrypt` package, which is installed with SpindleX. If a
+key passed to `connect(key_filename=...)` cannot be loaded, the
+`AuthenticationException` says why and is chained to the underlying error.
+
 ### Using Keys for Authentication
 
 === "Sync"

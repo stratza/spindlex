@@ -18,11 +18,14 @@ from spindlex.client.async_ssh_client import AsyncSSHClient
 from spindlex.exceptions import (
     AuthenticationException,
     BadHostKeyException,
+    ConfigurationException,
+    CryptoException,
     SSHException,
     TransportException,
 )
 from spindlex.hostkeys.policy import AutoAddPolicy, RejectPolicy
 from spindlex.hostkeys.storage import HostKeyStorage
+from spindlex.transport.async_transport import AsyncTransport
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -738,6 +741,87 @@ class TestAuthenticate:
             with patch.object(client, "auth_password", new=AsyncMock()) as mock_pw:
                 await client._authenticate("user", gss_auth=True, password="pass")
                 mock_pw.assert_awaited_once()
+
+
+class TestKeyLoadFailure:
+    """A key_filename that cannot be loaded is reported, not hidden."""
+
+    async def test_unloadable_key_reason_is_in_the_error(self):
+        client = _connected_client()
+        load_error = CryptoException("'bcrypt' package is not installed")
+
+        with patch(
+            "spindlex.client.async_ssh_client.asyncio.to_thread",
+            new=AsyncMock(side_effect=load_error),
+        ):
+            with pytest.raises(AuthenticationException) as excinfo:
+                await client._authenticate(
+                    "user", key_filename="/keys/id_ed25519", key_password="pw"
+                )
+
+        message = str(excinfo.value)
+        assert message.startswith("Authentication failed for user user")
+        assert "could not load private key /keys/id_ed25519" in message
+        assert "'bcrypt' package is not installed" in message
+        assert excinfo.value.__cause__ is load_error
+        client._transport.auth_publickey.assert_not_awaited()
+
+    async def test_unloadable_key_falls_back_to_password(self, caplog):
+        client = _connected_client()
+
+        with patch(
+            "spindlex.client.async_ssh_client.asyncio.to_thread",
+            new=AsyncMock(side_effect=CryptoException("bad")),
+        ):
+            with caplog.at_level("WARNING"):
+                await client._authenticate(
+                    "user", password="pass", key_filename="/keys/id_ed25519"
+                )
+
+        client._transport.auth_password.assert_awaited_once_with("user", "pass")
+        assert "Could not load private key /keys/id_ed25519" in caplog.text
+
+    async def test_auth_publickey_lists_every_key_that_failed_to_load(self):
+        client = _connected_client()
+
+        with patch(
+            "spindlex.client.async_ssh_client.asyncio.to_thread",
+            new=AsyncMock(side_effect=[CryptoException("e1"), CryptoException("e2")]),
+        ):
+            with pytest.raises(AuthenticationException) as excinfo:
+                await client.auth_publickey("user", key_filename=["/k1", "/k2"])
+
+        assert "/k1: e1" in str(excinfo.value)
+        assert "/k2: e2" in str(excinfo.value)
+
+    async def test_server_rejection_is_not_reported_as_load_failure(self):
+        client = _connected_client()
+        client._transport.auth_publickey = AsyncMock(return_value=False)
+
+        with patch(
+            "spindlex.client.async_ssh_client.asyncio.to_thread",
+            new=AsyncMock(return_value=MagicMock()),
+        ):
+            with pytest.raises(AuthenticationException) as excinfo:
+                await client._authenticate("user", key_filename="/keys/id_ed25519")
+
+        assert "could not load private key" not in str(excinfo.value)
+
+
+class TestConnectTimeoutValidation:
+    @pytest.mark.parametrize("timeout", [0, 0.0, -1])
+    async def test_non_positive_timeout_rejected_before_connecting(self, timeout):
+        client = AsyncSSHClient()
+        with patch.object(client, "_create_connection", new=AsyncMock()) as mock_create:
+            with pytest.raises(ConfigurationException, match="positive number"):
+                await client.connect("localhost", username="user", timeout=timeout)
+        mock_create.assert_not_awaited()
+        assert client.connected is False
+
+    async def test_async_transport_start_client_rejects_zero_timeout(self):
+        transport = AsyncTransport(MagicMock())
+        with pytest.raises(ConfigurationException):
+            await transport.start_client(0)
 
 
 # ===========================================================================

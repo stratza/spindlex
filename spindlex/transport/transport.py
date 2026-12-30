@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 from ..crypto.backend import default_crypto_backend
 from ..exceptions import (
     AuthenticationException,
+    ConfigurationException,
     ProtocolException,
     SSHException,
     TransportException,
@@ -152,6 +153,19 @@ _SERVER_SIG_ALGS = (
 # How long to keep waiting for the rest of a packet that has started arriving
 # when the socket times out (see Transport._recv_bytes).
 _MID_PACKET_TIMEOUT = 60.0
+
+
+def _validate_timeout(timeout: Optional[float]) -> None:
+    """Reject a connection or handshake timeout that cannot work.
+
+    A socket timeout of 0 means "do not wait", so a handshake with it fails
+    before the peer can answer; a negative timeout is invalid. ``None`` keeps
+    the default.
+    """
+    if timeout is not None and timeout <= 0:
+        raise ConfigurationException(
+            f"timeout must be a positive number of seconds or None, got {timeout!r}"
+        )
 
 
 class PacketProfiler:
@@ -389,11 +403,14 @@ class Transport:
         Start SSH client transport.
 
         Args:
-            timeout: Handshake timeout in seconds
+            timeout: Handshake timeout in seconds (positive), or None for the
+                default
 
         Raises:
+            ConfigurationException: If timeout is zero or negative
             TransportException: If client start fails
         """
+        _validate_timeout(timeout)
         if timeout is not None:
             self._connect_timeout = timeout
 
@@ -444,11 +461,14 @@ class Transport:
 
         Args:
             server_key: Server's private key
-            timeout: Handshake timeout in seconds
+            timeout: Handshake timeout in seconds (positive), or None for the
+                default
 
         Raises:
+            ConfigurationException: If timeout is zero or negative
             TransportException: If server start fails
         """
+        _validate_timeout(timeout)
         if timeout is not None:
             self._connect_timeout = timeout
 
