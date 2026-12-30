@@ -22,7 +22,9 @@ concurrency:
 jobs:
   docker-protocol:
     name: Docker OpenSSH and Dropbear
-    runs-on: ubuntu-latest
+    # CI_RUNNER_FALLBACK=homelab moves this job to the self-hosted fallback runner,
+    # except for pull requests from forks. See docs/contributing.md.
+    runs-on: ${{ (vars.CI_RUNNER_FALLBACK == 'homelab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted", "spindlex-homelab"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     permissions:
       actions: read

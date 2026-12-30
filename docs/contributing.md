@@ -110,6 +110,31 @@ protection to require pull requests, conversation resolution, and the
 `quality-gate` status check before merge. Direct pushes to `main` should be
 reserved for emergency recovery by repository administrators.
 
+### CI Fallback Runner
+
+When GitHub-hosted runners are down, maintainers can move the Linux CI jobs to
+the project's self-hosted fallback runner. Set the `CI_RUNNER_FALLBACK`
+repository variable to `homelab`, and delete it again once GitHub recovers:
+
+```bash
+gh variable set CI_RUNNER_FALLBACK --body homelab   # fallback on
+gh variable delete CI_RUNNER_FALLBACK               # back to GitHub-hosted runners
+```
+
+While the variable is set:
+
+- The Linux jobs of the PR gate and of the scheduled checks run on the runner
+  labelled `spindlex-homelab`.
+- Pull requests from forks still run on GitHub-hosted runners.
+- Pull requests skip the Windows and macOS smoke tests. The weekly
+  Compatibility Matrix still runs them.
+- Releases, publishing, CodeQL, the security scans and the benchmarks always
+  run on GitHub-hosted runners.
+
+Each job gets a freshly reset machine with internet access only. A job that
+needs something preinstalled on GitHub's images may need an extra setup step
+there.
+
 In the PR body, select one `Type of Change`:
 
 - `bug`: patch release after merge

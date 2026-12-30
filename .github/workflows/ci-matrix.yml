@@ -24,7 +24,9 @@ jobs:
     name: Ubuntu Python compatibility
     # Pinned: ubuntu-latest moved to 26.04, where actions/setup-python has no
     # Python 3.9 build. 24.04 still provides every version we test (3.9-3.14).
-    runs-on: ubuntu-24.04
+    # CI_RUNNER_FALLBACK=homelab moves this job to the self-hosted fallback runner,
+    # except for pull requests from forks. See docs/contributing.md.
+    runs-on: ${{ (vars.CI_RUNNER_FALLBACK == 'homelab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted", "spindlex-homelab"]') || 'ubuntu-24.04' }}
     timeout-minutes: 45
     permissions:
       actions: read
@@ -114,6 +116,9 @@ jobs:
   windows-smoke:
     name: Windows Python 3.11 smoke
     needs: ubuntu-python
+    # The fallback runner is Linux only, so in fallback mode pull requests skip
+    # this smoke test. The weekly scheduled run still covers it.
+    if: ${{ !(vars.CI_RUNNER_FALLBACK == 'homelab' && github.event_name == 'pull_request') }}
     runs-on: windows-2025-vs2026
     timeout-minutes: 20
     permissions:
@@ -154,6 +159,9 @@ jobs:
   macos-smoke:
     name: macOS Python 3.11 smoke
     needs: windows-smoke
+    # The fallback runner is Linux only, so in fallback mode pull requests skip
+    # this smoke test. The weekly scheduled run still covers it.
+    if: ${{ !(vars.CI_RUNNER_FALLBACK == 'homelab' && github.event_name == 'pull_request') }}
     runs-on: macos-26
     timeout-minutes: 20
     permissions:
