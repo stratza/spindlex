@@ -25,7 +25,7 @@ from ..hostkeys.policy import MissingHostKeyPolicy, RejectPolicy
 from ..hostkeys.storage import HostKeyStorage, host_token
 from ..protocol.constants import SSH_STRING_ENCODING
 from ..transport.channel import Channel
-from ..transport.transport import Transport
+from ..transport.transport import Transport, _validate_timeout
 
 
 class ChannelFile:
@@ -328,7 +328,8 @@ class SSHClient:
             password: Password for authentication
             pkey: Private key for authentication
             key_filename: Path to private key file
-            timeout: Connection timeout in seconds
+            timeout: Connection timeout in seconds (positive), or None for no
+                connect timeout. Raises ConfigurationException if zero or negative.
             compress: Whether to enable compression
             sock: Optional existing socket to use
             gss_auth: Whether to use GSSAPI authentication
@@ -366,6 +367,7 @@ class SSHClient:
         # Validate port
         if not (0 < port <= 65535):
             raise SSHException(f"Invalid port number: {port}")
+        _validate_timeout(timeout)
 
         try:
             if sock is None:
@@ -662,6 +664,8 @@ class SSHClient:
             raise AuthenticationException("No transport available")
 
         authenticated = False
+        # Why key_filename could not be used, reported if every method fails.
+        key_load_error: Optional[Exception] = None
 
         # Try GSSAPI if requested
         if gss_auth and not authenticated:
@@ -684,7 +688,11 @@ class SSHClient:
                 )
                 pkey = PKey.from_private_key_file(key_filename, effective_key_password)
             except Exception as e:
-                self._logger.debug(f"Failed to load key from {key_filename}: {e}")
+                key_load_error = e
+                self._logger.warning(
+                    f"Could not load private key {key_filename}; "
+                    f"skipping public key authentication: {e}"
+                )
 
         # Try public key authentication first if key provided
         if pkey and not authenticated:
@@ -732,9 +740,16 @@ class SSHClient:
             if keyboard_interactive_handler:
                 auth_methods.append("keyboard-interactive")
 
-            raise AuthenticationException(
-                f"Authentication failed for {username} using methods: {', '.join(auth_methods) if auth_methods else 'none'}"
+            message = (
+                f"Authentication failed for {username} using methods: "
+                f"{', '.join(auth_methods) if auth_methods else 'none'}"
             )
+            if key_load_error is not None:
+                message += (
+                    f" (could not load private key {key_filename}: {key_load_error})"
+                )
+                raise AuthenticationException(message) from key_load_error
+            raise AuthenticationException(message)
 
     def exec_command(
         self, command: str, bufsize: int = -1

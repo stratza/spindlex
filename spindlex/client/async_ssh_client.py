@@ -17,7 +17,12 @@ from ..exceptions import AuthenticationException, BadHostKeyException, SSHExcept
 from ..hostkeys.policy import MissingHostKeyPolicy, RejectPolicy
 from ..hostkeys.storage import HostKeyStorage, host_token
 from ..transport.async_transport import AsyncTransport
+from ..transport.transport import _validate_timeout
 from .async_sftp_client import AsyncSFTPClient
+
+
+class _KeyLoadError(AuthenticationException):
+    """No key from ``key_filename`` could be loaded (not a server rejection)."""
 
 
 class AsyncSSHClient:
@@ -73,7 +78,8 @@ class AsyncSSHClient:
             pkey: Private key for authentication
             key_filename: Path to private key file(s)
             key_password: Password for encrypted private key file(s)
-            timeout: Connection timeout in seconds
+            timeout: Connection timeout in seconds (positive), or None for no
+                connect timeout. Raises ConfigurationException if zero or negative.
             compress: Enable compression
             sock: Optional existing socket or channel to use
             rekey_bytes_limit: Number of bytes before rekeying (default: 1GB)
@@ -103,6 +109,7 @@ class AsyncSSHClient:
         # Validate port
         if not (0 < port <= 65535):
             raise SSHException(f"Invalid port number: {port}")
+        _validate_timeout(timeout)
 
         max_retries = 3
 
@@ -526,12 +533,20 @@ class AsyncSSHClient:
             filenames = (
                 [key_filename] if isinstance(key_filename, str) else key_filename
             )
+            load_errors: list[str] = []
+            last_load_error: Exception | None = None
             for filename in filenames:
                 try:
                     # Run in thread as it does I/O
                     pkey = await asyncio.to_thread(
                         PKey.from_private_key_file, filename, password
                     )
+                except Exception as e:
+                    load_errors.append(f"{filename}: {e}")
+                    last_load_error = e
+                    self._logger.warning(f"Could not load private key {filename}: {e}")
+                    continue
+                try:
                     if await self._transport.auth_publickey(username, pkey):
                         return
                 except Exception as e:
@@ -540,9 +555,9 @@ class AsyncSSHClient:
                     )
 
             if not pkey:
-                raise AuthenticationException(
-                    f"Failed to load keys from {key_filename}"
-                )
+                raise _KeyLoadError(
+                    f"could not load private key {'; '.join(load_errors)}"
+                ) from last_load_error
 
         if pkey is None:
             raise AuthenticationException("No private key provided")
@@ -600,6 +615,8 @@ class AsyncSSHClient:
             raise SSHException("No transport available")
 
         authenticated = False
+        # Why key_filename could not be used, reported if every method fails.
+        key_load_error: _KeyLoadError | None = None
 
         # Try GSSAPI if requested
         if gss_auth and not authenticated:
@@ -622,6 +639,8 @@ class AsyncSSHClient:
                     password=key_password if key_password is not None else password,
                 )
                 authenticated = True
+            except _KeyLoadError as e:
+                key_load_error = e
             except Exception as e:
                 self._logger.debug(f"Public key authentication failed: {e}")
 
@@ -647,7 +666,12 @@ class AsyncSSHClient:
                 self._logger.debug(f"Keyboard-interactive authentication failed: {e}")
 
         if not authenticated:
-            raise AuthenticationException(f"Authentication failed for user {username}")
+            message = f"Authentication failed for user {username}"
+            if key_load_error is not None:
+                raise AuthenticationException(
+                    f"{message} ({key_load_error})"
+                ) from key_load_error.__cause__
+            raise AuthenticationException(message)
 
     async def create_local_port_forward(
         self,

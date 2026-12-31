@@ -15,8 +15,11 @@ from spindlex.exceptions import (
     AuthenticationException,
     BadHostKeyException,
     ChannelException,
+    ConfigurationException,
+    CryptoException,
     SSHException,
 )
+from spindlex.transport.transport import Transport
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -529,6 +532,87 @@ class TestAuthenticateNoMethods:
         client._transport = transport
         with pytest.raises(AuthenticationException):
             client._authenticate("user", password="wrong")
+
+
+class TestAuthenticateKeyLoadFailure:
+    """A key_filename that cannot be loaded is reported, not hidden."""
+
+    def test_unloadable_key_reason_is_in_the_error(self):
+        client = SSHClient()
+        client._transport = MagicMock()
+        load_error = CryptoException("'bcrypt' package is not installed")
+
+        with patch("spindlex.crypto.pkey.PKey") as mock_pkey_cls:
+            mock_pkey_cls.from_private_key_file.side_effect = load_error
+            with pytest.raises(AuthenticationException) as excinfo:
+                client._authenticate(
+                    "user", key_filename="/keys/id_ed25519", key_password="pw"
+                )
+
+        message = str(excinfo.value)
+        assert "could not load private key /keys/id_ed25519" in message
+        assert "'bcrypt' package is not installed" in message
+        assert excinfo.value.__cause__ is load_error
+        client._transport.auth_publickey.assert_not_called()
+
+    def test_unloadable_key_is_logged_as_warning(self, caplog):
+        client = SSHClient()
+        transport = MagicMock()
+        transport.auth_password.return_value = True
+        client._transport = transport
+
+        with patch("spindlex.crypto.pkey.PKey") as mock_pkey_cls:
+            mock_pkey_cls.from_private_key_file.side_effect = CryptoException("bad")
+            with caplog.at_level("WARNING"):
+                client._authenticate(
+                    "user", password="pass", key_filename="/keys/id_ed25519"
+                )
+
+        # Password fallback still works; the skipped key is not silent.
+        transport.auth_password.assert_called_once_with("user", "pass")
+        assert "Could not load private key /keys/id_ed25519" in caplog.text
+
+    def test_failure_without_key_file_has_no_cause(self):
+        client = SSHClient()
+        client._transport = MagicMock()
+        client._transport.auth_password.return_value = False
+
+        with pytest.raises(AuthenticationException) as excinfo:
+            client._authenticate("user", password="wrong")
+
+        assert "could not load private key" not in str(excinfo.value)
+        assert excinfo.value.__cause__ is None
+
+
+class TestConnectTimeoutValidation:
+    """timeout=0 used to fail with a misleading "Connection closed during
+    banner read" because the handshake set a non-blocking socket."""
+
+    @pytest.mark.parametrize("timeout", [0, 0.0, -1, -0.5])
+    @patch("spindlex.client.ssh_client.socket.create_connection")
+    def test_non_positive_timeout_rejected_before_connecting(self, mock_conn, timeout):
+        client = SSHClient()
+        with pytest.raises(ConfigurationException, match="positive number"):
+            client.connect("localhost", username="user", timeout=timeout)
+        mock_conn.assert_not_called()
+        assert client._transport is None
+
+    def test_configuration_error_is_an_ssh_exception(self):
+        # Callers that caught the old TransportException via SSHException
+        # still catch the new error.
+        with pytest.raises(SSHException):
+            SSHClient().connect("localhost", timeout=0)
+
+    @pytest.mark.parametrize("timeout", [0, -3])
+    def test_transport_start_client_rejects_non_positive_timeout(self, timeout):
+        transport = Transport(MagicMock())
+        with pytest.raises(ConfigurationException):
+            transport.start_client(timeout)
+
+    def test_transport_start_server_rejects_zero_timeout(self):
+        transport = Transport(MagicMock())
+        with pytest.raises(ConfigurationException):
+            transport.start_server(MagicMock(), 0)
 
 
 # ===========================================================================
